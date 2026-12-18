@@ -40,6 +40,7 @@
 |---|---|---|
 | 2026-12-16 | D22/D23 tcpdump 抓包入门：DNS 与 HTTP 明文 | 两台虚拟机分工（.20 nginx 服务端 / .30 客户端），抓包与触发在同一台开两个 SSH 会话；nginx 只提供 HTTP 200 目标（python -m http.server 一行可替代）；抓 DNS 一问一答——transaction ID 41077 配对、A? 问 A 答、无 [S][S.][.] 证明 UDP、本机只抓得到"自己↔递归"一对（迭代在解析器侧）；实测 114 DNS + 两条 A 无 CNAME 与教程示例不符，以抓到的为准；抓 HTTP 明文——三次握手→GET 头→200 OK→HTML 正文被 -A 原样打出→四次挥手，Connection: close 让挥手可见；大首页 2.7MB 会超出 -c 20，换小测试页才走得完整链路；三张截图 |
 | 2026-12-17 | D24 TLS 与 SNI 概念预习（443 抓包实验次日补） | 未上机；加密边界在应用层与 TCP 之间——tcpdump 抓网卡上的字节，HTTP 是 ASCII、HTTPS 是 TLS 密文，所以 -A 打不出 GET 和 HTML；握手顺序：TCP 三次握手后 ClientHello（明文：版本/密码套件/随机数/SNI/ALPN）→ ServerHello → 证书与密钥交换 → Finished → Application Data；TLS 1.3 把 ServerHello 之后连证书一起加密，只看到 SNI 看不到证书属正常；SNI 明文是因握手早于 Host 头、一 IP 多站点要先挑证书；域名至少从 DNS 查询与 SNI 两处漏出；非对称握手换会话密钥、对称传数据，证书验 CA/域名/有效期，curl -k 跳过身份验证；3-2-1 备份挂 D16 RDS 备份、D13 OSS 与快照 |
+| 2026-12-18 | D24 实验：443 抓包实测 TLS 1.2 | 两个 SSH 会话，窗口一 tcpdump -i any -nn -A -s0 port 443 -c 30，窗口二 curl -I https://www.baidu.com；三次握手 [S][S.][.] → ClientHello（length 517，只读出 ALPN h2.http/1.1，未确认 SNI 域名明文）→ 服务端证书段 length 1460 明文可见 www.baidu.com / *.baidu.com / GlobalSign RSA OV SSL CA 2018 / Beijing → DHE 密钥交换 → Application Data 一片乱码，GET/200 OK/HTML 全无；实测证书明文说明握手是 TLS 1.2，推翻昨晚"1.3 看不到证书"的预判——以抓到的为准；80 与 443 摆一起，变量只有 TLS，加密发生在 tcpdump 伸手之前；一张原图截图 d24-https-handshake-cert.png，手圈握手与 ClientHello，证书与乱码段不圈 |
 
 ## 脚本工程化（Shell / Python）
 
@@ -94,6 +95,7 @@
 | 2026-12-14 | 顶层导航 vs 子资源请求：地址栏打开图片按 Content-Disposition 弹下载，img 标签引用忽略该头照常渲染——同一个强制下载头，两种结果；概念里的"周期"落到云监控界面是按分钟填；指标含义以控制台实际列表为准（cpu.total 靠 Agent 采集，与概念里"基础指标不用装 Agent"不符） | 报错说账号密码不对时先确认连的是不是目标实例，别在密码上死磕；凭旧经验下结论前先查当前实测——上次信教程、这次信记忆，栽的是同一个跟头；阶段性证据（曲线尖峰、告警通知）是时机窗口，过了截不到 |
 | 2026-12-16 | transaction ID 是 DNS 一问一答的配对凭证（并发查询靠它认领应答）；DNS 走 UDP 无握手（抓包看不到 [S][S.][.]），TCP 的三次握手在 HTTP 里才现身；递归与迭代的分界——本机只问递归解析器一次，根/com/权威的迭代在解析器那侧，本机抓不到；HTTP 明文可见 vs HTTPS 正文加密，边界是应用层与 TCP 之间那层 TLS；SNI 在加密的 ClientHello 里仍泄露域名 | 抓包看的是真实现象，教程/概念只是示意——示例里 8.8.8.8 + CNAME+A，实测 114 DNS + 两条 A 无 CNAME，以抓到的为准；tcpdump 必须在 Linux 上跑，Git Bash 抓不了；抓包进程和触发命令在同一台开两个会话即可，不必两台分工 |
 | 2026-12-17 | TLS 在应用层与 TCP 之间加密，抓包位置在加密之后；ClientHello 明文含 SNI，TLS 1.3 连证书都加密；非对称握手换会话密钥、对称传数据；证书 = CA 签章的"域名+公钥"，验信任链/域名/有效期；3-2-1 = 三份副本两种介质一份异地，快照同存储域不算独立介质 | 昨天 DNS 明文 + 今天 SNI，域名至少两处可见——HTTPS 防内容被看，不防别人知道你在访问谁；今晚全是地图，明天 443 抓完才作数 |
+| 2026-12-18 | 443 实测：证书明文可见（握手是 TLS 1.2）说明"看不到证书=1.3"，预判写反了；ClientHello 里确认到 ALPN，域名明文出现在证书段而非确认到的 SNI 里——"HTTPS 不藏域名"今晚的证据只能写"证书里域名明文可见"；加密边界落在握手结束那一刻，与 80 端口的变量只有 TLS | 证书明文 / 不可明文的判据和昨晚写的相反，以抓到的为准；跟前天 DNS 教程 vs 实测是同一类错——概念是地图实地是实地；讲一个现象前先确认证据落在哪一段，混了 SNI 和证书追问就接不上 |
 
 ## 月度复盘
 
